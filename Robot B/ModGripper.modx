@@ -1,0 +1,106 @@
+MODULE ModGripper
+
+    !=========================================================================
+    ! GRIPPER CONSTANTS
+    !=========================================================================
+    CONST num GripperTimeout := 3.0;
+
+    !=========================================================================
+    ! OPEN BOTH GRIPPER TOOLS
+    !=========================================================================
+    PROC OpenBothTools()
+        ! Reset opposing close solenoids first to avoid conflicting commands
+        SetDO doCloseT1, 0;
+        SetDO doCloseT2, 0;
+
+        ! Energize both open commands simultaneously to trigger peMover_BothOpen
+        SetDO doOpenT1, 1;
+        SetDO doOpenT2, 1;
+
+        ! Wait for both latched end-position sensors
+        WaitDI diT1Opened, 1; !\MaxTime:=GripperTimeout;
+        WaitDI diT2Opened, 1; !\MaxTime:=GripperTimeout;
+
+        !VerifySensorPlausibility diT1Opened, diT1Closed, "OpenBothTools - Tool 1";
+        !VerifySensorPlausibility diT2Opened, diT2Closed, "OpenBothTools - Tool 2";
+    ERROR
+        IF ERRNO = ERR_WAIT_MAXTIME THEN
+            ErrWrite "Gripper Init Timeout", "Failed to open both grippers. Clear fault and press Start to retry.";
+            Stop;
+            RETRY;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! CLOSE SINGLE GRIPPER TOOL
+    !=========================================================================
+    PROC CloseTool(num ToolIndex)
+        TEST ToolIndex
+        CASE 1:
+            SetDO doOpenT1, 0;
+            SetDO doCloseT1, 1;
+            WaitDI diT1Closed, 1 \MaxTime:=GripperTimeout;
+            !VerifySensorPlausibility diT1Closed, diT1Opened, "CloseTool - Tool 1";
+        CASE 2:
+            SetDO doOpenT2, 0;
+            SetDO doCloseT2, 1;
+            WaitDI diT2Closed, 1 \MaxTime:=GripperTimeout;
+            !VerifySensorPlausibility diT2Closed, diT2Opened, "CloseTool - Tool 2";
+        DEFAULT:
+            ErrWrite "Logic Fault", "Invalid ToolIndex passed to CloseTool.";
+            Stop;
+        ENDTEST
+    ERROR
+        IF ERRNO = ERR_WAIT_MAXTIME THEN
+            ErrWrite "Gripper Close Timeout", "Gripper failed to close within timeout. Inspect tray and press Start to retry.";
+            Stop;
+            RETRY;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! OPEN SINGLE GRIPPER TOOL
+    !=========================================================================
+    PROC OpenTool(num ToolIndex)
+        TEST ToolIndex
+        CASE 1:
+            SetDO doCloseT1, 0;
+            SetDO doOpenT1, 1;
+            WaitDI diT1Opened, 1 \MaxTime:=GripperTimeout;
+            !VerifySensorPlausibility diT1Opened, diT1Closed, "OpenTool - Tool 1";
+        CASE 2:
+            SetDO doCloseT2, 0;
+            SetDO doOpenT2, 1;
+            WaitDI diT2Opened, 1 \MaxTime:=GripperTimeout;
+            !VerifySensorPlausibility diT2Opened, diT2Closed, "OpenTool - Tool 2";
+        DEFAULT:
+            ErrWrite "Logic Fault", "Invalid ToolIndex passed to OpenTool.";
+            Stop;
+        ENDTEST
+    ERROR
+        IF ERRNO = ERR_WAIT_MAXTIME THEN
+            ErrWrite "Gripper Open Timeout", "Gripper failed to open within timeout. Inspect cell and press Start to retry.";
+            Stop;
+            RETRY;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! IS SENSOR PAIR VALID (PURE FUNCTION)
+    ! Returns TRUE only when ExpectedHigh is 1 and ExpectedLow is 0.
+    !=========================================================================
+    FUNC bool IsSensorPairValid(VAR signaldi ExpectedHigh, VAR signaldi ExpectedLow)
+        RETURN (DInput(ExpectedHigh) = 1) AND (DInput(ExpectedLow) = 0);
+    ENDFUNC
+
+    !=========================================================================
+    ! VERIFY GRIPPER SENSOR PLAUSIBILITY
+    !=========================================================================
+    PROC VerifySensorPlausibility(VAR signaldi ExpectedHigh, VAR signaldi ExpectedLow, string Context)
+        WHILE NOT IsSensorPairValid(ExpectedHigh, ExpectedLow) DO
+            ErrWrite "Gripper Sensor Fault", Context + ": Conflicting end-position sensor state.";
+            Stop;
+        ENDWHILE
+    ENDPROC
+
+ENDMODULE

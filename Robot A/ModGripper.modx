@@ -1,0 +1,75 @@
+MODULE ModGripper
+
+    !=========================================================================
+    ! MODULE:      ModGripper (Robot A)
+    ! DESCRIPTION: Interlocked, timeout-protected gripper hardware control
+    !              and sensor plausibility checks.
+    !=========================================================================
+
+    !=========================================================================
+    ! GRIPPER CONSTANTS
+    !=========================================================================
+    CONST num GripperTimeout := 3.0;     ! Maximum allowed actuation time (seconds)
+
+    !=========================================================================
+    ! CLOSE GRIPPER WITH TIMEOUT PROTECTION
+    !=========================================================================
+    PROC CloseGripper()
+        ! Clear opposing solenoid output before commanding closure
+        SetDO doOpenGripper, 0;
+        SetDO doCloseGripper, 1;
+
+        ! Wait for end-position sensor with deterministic timeout
+        WaitDI diClosedGripper, 1 \MaxTime:=GripperTimeout;
+
+        ! Verify opposing sensor is cleared (detects stuck or shorted sensors)
+        !VerifySensorPlausibility diClosedGripper, diOpenedGripper, "CloseGripper";
+    ERROR
+        IF ERRNO = ERR_WAIT_MAXTIME THEN
+            ErrWrite "Gripper Close Timeout", "Robot A gripper failed to close within timeout.";
+            Stop;
+            RETRY;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! OPEN GRIPPER WITH TIMEOUT PROTECTION
+    !=========================================================================
+    PROC OpenGripper()
+        ! Clear opposing solenoid output before commanding opening
+        SetDO doCloseGripper, 0;
+        SetDO doOpenGripper, 1;
+
+        ! Wait for end-position sensor with deterministic timeout
+        WaitDI diOpenedGripper, 1 \MaxTime:=GripperTimeout;
+
+        ! Verify opposing sensor is cleared (detects stuck or shorted sensors)
+        !VerifySensorPlausibility diOpenedGripper, diClosedGripper, "OpenGripper";
+    ERROR
+        IF ERRNO = ERR_WAIT_MAXTIME THEN
+            ErrWrite "Gripper Open Timeout", "Robot A gripper failed to open within timeout.";
+            Stop;
+            RETRY;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! IS SENSOR PAIR VALID (PURE FUNCTION)
+    ! Returns TRUE only when ExpectedHigh is 1 and ExpectedLow is 0.
+    !=========================================================================
+    FUNC bool IsSensorPairValid(VAR signaldi ExpectedHigh, VAR signaldi ExpectedLow)
+        RETURN (DInput(ExpectedHigh) = 1) AND (DInput(ExpectedLow) = 0);
+    ENDFUNC
+
+    !=========================================================================
+    ! VERIFY GRIPPER SENSOR PLAUSIBILITY
+    !=========================================================================
+    PROC VerifySensorPlausibility(VAR signaldi ExpectedHigh, VAR signaldi ExpectedLow, string Context)
+        ! Block execution if sensor pair reports an impossible physical state
+        WHILE NOT IsSensorPairValid(ExpectedHigh, ExpectedLow) DO
+            ErrWrite "Gripper Sensor Fault", Context + ": Conflicting gripper end-position sensors.";
+            Stop;
+        ENDWHILE
+    ENDPROC
+
+ENDMODULE

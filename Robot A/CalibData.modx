@@ -1,0 +1,54 @@
+MODULE CalibData
+
+    !=========================================================================
+    ! TOOL DATA
+    !=========================================================================
+    PERS tooldata tGripper := [TRUE,[[-0.592013,0.0781945,58.4994],[0.999695,-0.0111838,-0.0189549,-0.0112356]],[1,[153.79,-192.563,182.667],[1,0,0,0],0,0,0]];
+
+    !=========================================================================
+    ! PICK TABLE WORKOBJECT
+    !=========================================================================
+    TASK PERS wobjdata wobjTablePick := [FALSE,TRUE,"",[[439.958,-538.423,440],[1,0,0,0]],[[250,497.37,30.065],[0.998151,0.0607862,0,0]]];
+
+    !=========================================================================
+    ! PLACE TABLE MASTER
+    ! Calibrate ONLY this uframe if the entire table moves.
+    !=========================================================================
+    TASK PERS wobjdata wobjTablePlace_Master := [
+        FALSE, TRUE, "",
+        [[-511.498, -590.448, 440], [0.707107, 0, 0, -0.707107]],
+        [[0, 0, 0], [1, 0, 0, 0]]
+    ];
+
+    !=========================================================================
+    ! ACTIVE PLACE ZONE WORKOBJECTS
+    ! uframe: Overwritten by Master at runtime.
+    ! oframe: Persistent per zone. Safe to adjust if a fixture moves.
+    !=========================================================================
+
+    TASK PERS wobjdata wobjTablePlace_2 := [
+        FALSE, TRUE, "",
+        [[-511.498, -590.448, 440], [0.707107, 0, 0, -0.707107]],
+        [[170.146, 200.649, 12], [1, 0, 0, 0]]
+    ];
+    
+     TASK PERS wobjdata wobjTablePlace:=[
+     FALSE,TRUE,"",
+         [[-511.498,-590.448,440],[0.707107,0,0,-0.707107]],
+         [[170.146,600.649,12],[1,0,0,0]]
+    ];
+
+    PERS wobjdata wobjActiveTableZone := [FALSE, TRUE, "", [[-511.498, -590.448, 440], [0.707107, 0, 0, -0.707107]], [[170.146, 600.649, 12], [1, 0, 0, 0]]];
+  
+
+    !=========================================================================
+    ! INITIALIZE TABLE WORKOBJECTS
+    ! Syncs ONLY the table uframe from Master. Individual zone oframes stay.
+    !=========================================================================
+    PROC InitTableWorkObjects()
+        wobjTablePlace.uframe := wobjTablePlace_Master.uframe;
+        wobjTablePlace_2.uframe := wobjTablePlace_Master.uframe;
+        wobjActiveTableZone := wobjTablePlace;
+    ENDPROC
+
+ENDMODULE

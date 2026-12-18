@@ -1,0 +1,196 @@
+MODULE ModTrayHandling
+
+    !=========================================================================
+    ! MODULE:      ModTrayHandling (Robot B)
+    ! DESCRIPTION: Station targets, motion primitives, and dynamic acceleration
+    !              profiles for dual-tool tray handling and conveyor outfeed.
+    !=========================================================================
+
+    !=========================================================================
+    ! TARGET DECLARATIONS
+    !=========================================================================
+    CONST robtarget pReplaceTray := [[73.252810734,105.360690944,34.477],[0,0.707106781,-0.707106781,0],[-1,0,1,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    CONST robtarget pConveyor := [[353.530003639,230.982624031,103.964016199],[0.008713707,0.005001902,-0.999843209,0.01458114],[0,1,0,1],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    CONST robtarget pTableApproachZone := [[561.387810736,92.038691016,71.477],[0.000000012,0.707106781,-0.707106781,-0.000000012],[-2,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+
+    !=========================================================================
+    ! TARGET OFFSETS
+    !=========================================================================
+    CONST num SafeRetractZ := 100;       ! Vertical clearance height above fixtures (mm)
+    CONST num ConveyorDropZ := -55;      ! Vertical drop distance from pConveyor to belt (mm)
+
+    !=========================================================================
+    ! MOTION, SPEED, ZONE AND ACCELERATION CONSTANTS
+    !=========================================================================
+    CONST speeddata vFast := v3000;      ! Free-air transit without filled tray (mm/s)
+    CONST speeddata vLoaded := v1500;    ! Controlled transit carrying 6 loose balls (mm/s)
+    CONST speeddata vSlow := v200;       ! Precision linear approach/retract (mm/s)
+
+    CONST zonedata zTransit := z50;      ! Wide smooth cornering in free air
+    CONST zonedata zFlow := z10;         ! Tight cornering near fixtures
+    CONST zonedata zStop := fine;        ! Exact stop before gripping, releasing, or I/O
+
+    ! Acceleration profiles: AccSet Acc(%), Ramp(%)
+    CONST num AccEmpty := 100;           ! Full QuickMove acceleration when unloaded
+    CONST num RampEmpty := 100;          ! Full jerk rate when unloaded
+    CONST num AccLoaded := 45;           ! Reduced acceleration to keep loose balls seated
+    CONST num RampLoaded := 40;          ! Soft jerk ramp to prevent sudden lateral shock
+
+    !=========================================================================
+    ! SET MOTION PROFILE (ENCAPSULATED DYNAMICS CONTROL)
+    ! Switches acceleration and jerk ramp limits based on whether Tool 1 is
+    ! currently carrying a filled tray with loose balls.
+    !=========================================================================
+    PROC SetMotionProfile(bool IsCarryingFilledTray)
+        IF IsCarryingFilledTray THEN
+            AccSet AccLoaded, RampLoaded;
+        ELSE
+            AccSet AccEmpty, RampEmpty;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! PREPARE BY PICKING EMPTY TRAY AND STAGING AT SAFE POSITION
+    !=========================================================================
+    PROC PickEmptyTrayAndWait()
+        ! Unloaded transit to pallet at full speed
+        GoSafeInBetween tTrayTool_2;
+        PickEmptyTray tTrayTool_2, 2;
+
+        ! Must reach fine stop clear of table before signaling Robot A
+        GoSafeInBetween tTrayTool_2 \FineStop;
+    ENDPROC
+
+    !=========================================================================
+    ! PICK EMPTY TRAY FROM PALLET
+    !=========================================================================
+    PROC PickEmptyTray(PERS tooldata tActiveTool, num ToolIndex)
+        ! Stage 1 (Green/Yellow): Approach pallet clearance smoothly at high speed
+        MoveJ Offs(pPickEmptyTray, 0, 0, SafeRetractZ), vFast, zFlow, tActiveTool \WObj:=wobjEmptyTrayPallet;
+
+        ! Stage 2 (Red): Slow precision linear descent to exact pick stop
+        MoveL pPickEmptyTray, vSlow, zStop, tActiveTool \WObj:=wobjEmptyTrayPallet;
+
+        CloseTool ToolIndex;
+
+        ! Retract linearly to full clearance height before transitioning to MoveJ
+        MoveL Offs(pPickEmptyTray, 0, 0, SafeRetractZ), vLoaded, zFlow, tActiveTool \WObj:=wobjEmptyTrayPallet;
+    ENDPROC
+
+    !=========================================================================
+    ! PLACE OR PICK TRAY AT ACTIVE TABLE ZONE
+    ! FirstTrays = TRUE opens gripper (place); FALSE closes gripper (pick).
+    !=========================================================================
+    PROC PlaceTray(PERS tooldata tActiveTray, num ToolIndex, bool FirstTrays)
+        ! Brake down above fixture before slow vertical descent
+        MoveL Offs(pReplaceTray, 0, 0, SafeRetractZ), vLoaded, zFlow, tActiveTray \WObj:=wobjActiveTableZone;
+        MoveL pReplaceTray, vSlow, zStop, tActiveTray \WObj:=wobjActiveTableZone;
+
+        IF FirstTrays THEN
+            OpenTool ToolIndex;
+        ELSE
+            CloseTool ToolIndex;
+            ! Limit acceleration and jerk BEFORE lifting filled tray with loose balls
+            SetMotionProfile TRUE;
+        ENDIF
+
+        ! Lift straight up to full clearance height (fine) before any lateral move or tool shift
+        MoveL Offs(pReplaceTray, 0, 0, SafeRetractZ), vSlow, zStop, tActiveTray \WObj:=wobjActiveTableZone;
+    ENDPROC
+
+    !=========================================================================
+    ! REPLACE FILLED TRAY WITH EMPTY TRAY AT ACTIVE ZONE
+    !=========================================================================
+    PROC ReplaceTray()
+        ! Enter outside table edge at full unloaded speed via wide side-entry zone
+        MoveJ pTableApproachZone, vFast, zTransit, tTrayTool_1 \WObj:=wobjActiveTableZone;
+
+        ! Pick filled tray using Tool 1 (activates Loaded AccSet profile automatically)
+        PlaceTray tTrayTool_1, 1, FALSE;
+
+        ! Shift laterally above fixture with Tool 2 holding the empty tray
+        MoveL Offs(pReplaceTray, 0, 0, SafeRetractZ), vSlow, zStop, tTrayTool_2 \WObj:=wobjActiveTableZone;
+        MoveL pReplaceTray, vSlow, zStop, tTrayTool_2 \WObj:=wobjActiveTableZone;
+
+        OpenTool 2;
+
+        ! Retract straight up to full clearance height (fine) before descending toward approach Z
+        MoveL Offs(pReplaceTray, 0, 0, SafeRetractZ), vSlow, zStop, tTrayTool_2 \WObj:=wobjActiveTableZone;
+
+        ! Exit table linearly at controlled loaded speed and flow smoothly toward conveyor
+        MoveL pTableApproachZone, vLoaded, zTransit, tTrayTool_2 \WObj:=wobjActiveTableZone;
+        GoSafeInBetween tTrayTool_1 \Loaded;
+    ENDPROC
+
+    !=========================================================================
+    ! DELIVER FILLED TRAY TO OUTFEED CONVEYOR
+    !=========================================================================
+    PROC PlaceTrayOnConveyor()
+        ! Approach conveyor smoothly while Loaded AccSet profile is active
+        MoveJ pConveyor, vLoaded, zFlow, tTrayTool_1 \WObj:=wobjConveyor;
+        MoveL Offs(pConveyor, 0, 0, ConveyorDropZ), vSlow, zStop, tTrayTool_1 \WObj:=wobjConveyor;
+
+        OpenTool 1;
+
+        ! Filled tray released: restore full 100/100 acceleration for unloaded return
+        SetMotionProfile FALSE;
+
+        ! Must reach fine clearance position BEFORE triggering conveyor movement
+        MoveL pConveyor, vSlow, zStop, tTrayTool_1 \WObj:=wobjConveyor;
+
+        ! Trigger virtual conveyor outfeeder
+        PulseDO \PLength:=0.5, doTrayOnConveyor;
+    ENDPROC
+
+    !=========================================================================
+    ! PLACE INITIAL TWO EMPTY TRAYS (ZONE 1 THEN DIRECTLY TO ZONE 2)
+    !=========================================================================
+    PROC PlaceFirstTwoTrays()
+        PickEmptyTray tTrayTool_2, 2;
+        PickEmptyTray tTrayTool_1, 1;
+        GoSafeInBetween tTrayTool_2;
+
+        ! Enter table once from safe side and place first empty tray in Zone 1
+        UseFirstZone := TRUE;
+        UpdateActiveZone;
+        MoveJ pTableApproachZone, vFast, zTransit, tTrayTool_2 \WObj:=wobjActiveTableZone;
+        PlaceTray tTrayTool_2, 2, TRUE;
+
+        ! Stay over table at SafeRetractZ and move directly to Zone 2
+        UseFirstZone := FALSE;
+        UpdateActiveZone;
+        PlaceTray tTrayTool_1, 1, TRUE;
+
+        ! Exit table linearly and stop fine clear of table before releasing Robot A
+        MoveL pTableApproachZone, vFast, zStop, tTrayTool_1 \WObj:=wobjActiveTableZone;
+
+        ! Reset active zone back to Zone 1 so first production swap matches Robot A
+        UseFirstZone := TRUE;
+        UpdateActiveZone;
+    ENDPROC
+
+    !=========================================================================
+    ! MOVE TO SAFE STAGING POSITION CLEAR OF TABLE
+    ! Defaults to fast unloaded transit (zTransit); pass \FineStop before I/O
+    ! handshakes and \Loaded when carrying a filled tray to the conveyor.
+    !=========================================================================
+    PROC GoSafeInBetween(PERS tooldata tActiveTool \switch FineStop \switch Loaded)
+        VAR speeddata ActiveSpeed;
+        VAR zonedata ActiveZone;
+
+        IF Present(Loaded) THEN
+            ActiveSpeed := vLoaded;
+        ELSE
+            ActiveSpeed := vFast;
+        ENDIF
+
+        IF Present(FineStop) THEN
+            ActiveZone := zStop;
+        ELSE
+            ActiveZone := zTransit;
+        ENDIF
+
+        MoveJ pSafeInBetween, ActiveSpeed, ActiveZone, tActiveTool \WObj:=wobj0;
+    ENDPROC
+
+ENDMODULE

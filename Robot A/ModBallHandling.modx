@@ -1,0 +1,110 @@
+MODULE ModBallHandling
+
+    !=========================================================================
+    ! MODULE:      ModBallHandling (Robot A)
+    ! DESCRIPTION: Station targets, tray matrix geometry, and pick/place
+    !              motion primitives for ball handling.
+    !=========================================================================
+
+    !=========================================================================
+    ! SPEED AND ZONE CONSTANTS (3-STAGE TRAFFIC-LIGHT DECELERATION)
+    !=========================================================================
+    CONST speeddata vFast := v3000;      ! Free-air transit (mm/s)
+    CONST speeddata vApproach := v800;   ! Intermediate braking above fixture (mm/s)
+    CONST speeddata vSlow := v200;       ! Final precision linear insertion/pick (mm/s)
+
+    CONST zonedata zTransit := z50;      ! Wide smooth cornering outside table
+    CONST zonedata zFlow := z10;         ! Smooth entry into vertical descent
+    CONST zonedata zStop := fine;        ! Exact stop at pick, place, and interlocks
+
+    !=========================================================================
+    ! TRAY GRID CONFIGURATION (3 ROWS IN Y, 2 COLUMNS IN X)
+    !=========================================================================
+    CONST num MaxBalls := 6;             ! Total number of holes in the tray
+    CONST num HolesPerRowY := 3;         ! 3 holes along the Y-axis (long side of tray)
+    CONST num OffsetHoleX := -92;        ! Distance (mm) between the 2 columns along X-axis
+    CONST num OffsetHoleY := -55;        ! Distance (mm) between the 3 holes along Y-axis
+    CONST num PickDepthZ := -80;         ! Vertical distance (mm) from pick approach to pick
+    CONST num PlaceDepthZ := -30;        ! Vertical distance (mm) from place approach to place
+
+    !=========================================================================
+    ! TARGET DECLARATIONS
+    !=========================================================================
+    CONST robtarget pPlaceBall := [[116.538672515, 160.054013279, 78.743597955], [0.026056695, -0.123204477, 0.991992564, 0.009615539], [-1, -1, -1, 0], [9E+09, 9E+09, 9E+09, 9E+09, 9E+09, 9E+09]];
+    CONST robtarget pTableApproachZone := [[-300, 160, 290], [-0.000000024, 0.707106825, -0.707106737, -0.00000001], [-1, -1, -1, 0], [9E+09, 9E+09, 9E+09, 9E+09, 9E+09, 9E+09]];
+
+    !=========================================================================
+    ! MOVE TO SAFE STAGING POSITION CLEAR OF SHARED TABLE
+    ! Defaults to vSlow for safe startup; pass \Fast during production cycle.
+    ! Always stops fine so downstream I/O interlocks cannot fire prematurely.
+    !=========================================================================
+    PROC MoveToSafeStaging(\switch Fast)
+        IF Present(Fast) THEN
+            MoveJ pPickBall, vFast, zStop, tGripper \WObj:=wobjTablePick;
+        ELSE
+            MoveJ pPickBall, vSlow, zStop, tGripper \WObj:=wobjTablePick;
+        ENDIF
+    ENDPROC
+
+    !=========================================================================
+    ! PICK BALL FROM INFEEDER
+    !=========================================================================
+    PROC PickBall()
+        ! Approach above ball feeder
+        MoveJ pPickBall, vFast, zFlow, tGripper \WObj:=wobjTablePick;
+
+        ! Wait until feeder sensor confirms a ball is physically present
+        WaitDI diBallInPos, 1;
+
+        ! Descend linearly to pick depth and reach exact fine stop before gripping
+        MoveL Offs(pPickBall, 0, 0, PickDepthZ), vSlow, zStop, tGripper \WObj:=wobjTablePick;
+
+        ! Close gripper and confirm mechanical closure
+        CloseGripper;
+
+        ! Retract straight up clear of feeder fixture
+        MoveL pPickBall, vFast, zFlow, tGripper \WObj:=wobjTablePick;
+    ENDPROC
+
+    !=========================================================================
+    ! PLACE BALL IN ACTIVE TRAY ZONE (3-STAGE DECELERATION)
+    !=========================================================================
+    PROC PlaceBall(robtarget pHoleApproach)
+        ! Stage 1 (Green): High-speed transit to side-entry outside table
+        MoveJ pTableApproachZone, vFast, zTransit, tGripper \WObj:=wobjActiveTableZone;
+
+        ! Stage 2 (Yellow): Linear brake down to approach height above hole
+        MoveL pHoleApproach, vApproach, zFlow, tGripper \WObj:=wobjActiveTableZone;
+
+        ! Stage 3 (Red): Slow precision linear descent to exact fine stop
+        MoveL Offs(pHoleApproach, 0, 0, PlaceDepthZ), vSlow, zStop, tGripper \WObj:=wobjActiveTableZone;
+
+        ! Open gripper and confirm mechanical release
+        OpenGripper;
+
+        ! Retract straight up, then accelerate out to safe side
+        MoveL pHoleApproach, vApproach, zFlow, tGripper \WObj:=wobjActiveTableZone;
+        MoveL pTableApproachZone, vFast, zTransit, tGripper \WObj:=wobjActiveTableZone;
+    ENDPROC
+
+    !=========================================================================
+    ! CALCULATE GRID OFFSET FOR TRAY HOLE (PURE FUNCTION)
+    !=========================================================================
+    FUNC robtarget GetTrayHoleTarget(num SpotIndex)
+        VAR num RowY;
+        VAR num ColX;
+        VAR num CalcOffsetX;
+        VAR num CalcOffsetY;
+
+        ! Map linear index (0..5) onto 3-row (Y) by 2-column (X) tray matrix:
+        ! 0 -> (0,0), 1 -> (0,1), 2 -> (0,2), 3 -> (1,0), 4 -> (1,1), 5 -> (1,2)
+        RowY := SpotIndex MOD HolesPerRowY;
+        ColX := SpotIndex DIV HolesPerRowY;
+
+        CalcOffsetX := ColX * OffsetHoleX;
+        CalcOffsetY := RowY * OffsetHoleY;
+
+        RETURN Offs(pPlaceBall, CalcOffsetX, CalcOffsetY, 0);
+    ENDFUNC
+
+ENDMODULE

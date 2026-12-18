@@ -1,0 +1,125 @@
+MODULE MainModule
+
+    !=========================================================================
+    ! MODULE:      MainModule (Robot A)
+    ! DESCRIPTION: High-level cycle orchestration and parallel 4-phase
+    !              handshaking with Robot B for 6-hole tray filling.
+    !=========================================================================
+
+    !=========================================================================
+    ! PROGRAM VARIABLES
+    !=========================================================================
+    ! Persistent counter allows tracking progress across program stops
+    PERS num BallCounterInTray := 2;
+
+    ! Use First Zone (FALSE means Zone 2). Inverted after each tray is filled
+    VAR bool UseFirstZone := TRUE;
+    CONST robtarget pPickball:=[[34.907142593,47.360003844,130.95417047],[0.038020031,0.716568205,0.695642072,-0.03415543],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    VAR robtarget currentTarget:=[[0,0,0],[1,0,0,0],[0,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+
+    !=========================================================================
+    ! MAIN PRODUCTION ENTRY POINT
+    !=========================================================================
+    PROC main()
+        VAR robtarget CurrentHoleApproach;
+
+        ! Execute one-time safe cell startup outside the production loop
+        InitializeCell;
+
+        ! Continuous parallel production loop: fills one 6-ball tray per cycle
+        WHILE TRUE DO
+            ! Reset balls in tray counter for new tray
+            BallCounterInTray := 0;
+
+            ! Inner loop: fill all 6 holes in the current tray (index 0 to 5)
+            WHILE BallCounterInTray < MaxBalls DO
+                ! 1. Pick a ball from the infeeder
+                PickBall;
+
+                ! 2. Calculate approach target for current grid slot
+                CurrentHoleApproach := GetTrayHoleTarget(BallCounterInTray);
+
+                ! 3. Place ball into calculated slot
+                PlaceBall CurrentHoleApproach;
+
+                ! 4. Advance slot counter
+                Incr BallCounterInTray;
+            ENDWHILE
+
+            ! 5. Clear shared table zone (fine) and execute parallel swap handshake
+            ExecuteTraySwapHandshake;
+
+            ! 6. Invert active work zone on table and update wobjActiveTableZone
+            UseFirstZone := NOT UseFirstZone;
+            UpdateActiveZone;
+        ENDWHILE
+    ENDPROC
+
+    !=========================================================================
+    ! ONE-TIME INITIALIZATION
+    !=========================================================================
+    PROC InitializeCell()
+        ! Ensure we start in a know state
+        AccSet 100,100;
+        ! Sync workobjects and force deterministic start on Zone 1
+        InitTableWorkObjects;
+        UseFirstZone := TRUE;
+        UpdateActiveZone;
+
+        ! Clear outbound handshake immediately to prevent Robot B from entering prematurely
+        SetDO doTrayFull, 0;
+
+        ! Verify gripper is safely opened before initiating robot motion
+        OpenGripper;
+
+        ! Move slowly to safe staging position outside the shared tray table zone
+        MoveToSafeStaging;
+
+        ! Wait for Robot B to place first two trays, pre-stage Tool 2, and signal ready
+        WaitDI diNewTrayReady, 1;
+    ENDPROC
+
+    !=========================================================================
+    ! 4-PHASE PARALLEL HANDSHAKE WITH ROBOT B
+    ! Guarantees Robot A is fine-stopped off the shared table before signaling,
+    ! then immediately releases Robot A to start filling the opposite zone.
+    !=========================================================================
+    PROC ExecuteTraySwapHandshake()
+        ! Step 1: Exit shared table zone completely (fine stop prevents look-ahead race)
+        MoveToSafeStaging \Fast;
+
+        ! Step 2: Ensure Robot B finished the PREVIOUS zone and is clear at safe pos
+        WaitDI diNewTrayReady, 1;
+
+        ! Step 3: Tell Robot B that the current zone is full and ready for swap
+        SetDO doTrayFull, 1;
+
+        ! Step 4: Wait for Robot B's immediate ack (diNewTrayReady drops to 0)
+        WaitDI diNewTrayReady, 0;
+
+        ! Step 5: Clear request signal so Robot A can immediately switch to next zone
+        SetDO doTrayFull, 0;
+    ENDPROC
+
+    !=========================================================================
+    ! UPDATE ACTIVE TABLE ZONE
+    ! Maps UseFirstZone boolean to the active WorkObject variable.
+    !=========================================================================
+    PROC UpdateActiveZone()
+        wobjActiveTableZone := GetZoneWobj(UseFirstZone);
+    ENDPROC
+
+    !=========================================================================
+    ! GET ZONE WORKOBJECT (PURE FUNCTION)
+    ! Returns the corresponding WorkObject without motion or I/O side effects.
+    !=========================================================================
+    FUNC wobjdata GetZoneWobj(bool IsFirstZone)
+        IF IsFirstZone THEN
+            RETURN wobjTablePlace;
+        ELSE
+            RETURN wobjTablePlace_2;
+        ENDIF
+    ENDFUNC
+
+
+ENDMODULE

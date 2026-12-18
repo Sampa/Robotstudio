@@ -1,0 +1,96 @@
+MODULE MainModule
+
+    !=========================================================================
+    ! PROGRAM VARIABLES
+    !=========================================================================
+    ! Use First Zone (FALSE means Zone 2). Inverted after each tray swap
+    VAR bool UseFirstZone := TRUE;
+    CONST robtarget pSafeInBetween:=[[862.27735304,-24.630328046,1007.491],[0,0.706583932,0.707629244,0],[1,0,1,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    CONST robtarget pPickEmptyTray:=[[371.188630941,599.08030008,45.497],[-0,-0.707106751,0.707106812,0],[-1,-1,0,1],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+
+    !=========================================================================
+    ! MAIN PRODUCTION ENTRY POINT
+    !=========================================================================
+    PROC main()
+        ! Run one-time deterministic cell startup outside the production loop
+        InitializeCell;
+        PlaceFirstTwoTrays;
+
+        ! Safe to release Robot A now: PlaceFirstTwoTrays ended fine outside table
+        SetDO doNewTrayReady, 1;
+
+        ! Pre-stage first replacement tray in Tool 2 while Robot A starts Zone 1
+        PickEmptyTrayAndWait;
+
+        ! Continuous parallel production cycle
+        WHILE TRUE DO
+            ! 1. Wait for Robot A to report active zone full
+            WaitDI diTrayFull, 1;
+
+            ! 2. Acknowledge immediately so Robot A switches to the opposite zone
+            SetDO doNewTrayReady, 0;
+            WaitDI diTrayFull, 0;
+
+            ! 3. Swap filled tray (Tool 1) with empty tray (Tool 2) in parallel
+            ReplaceTray;
+
+            ! 4. Deliver filled tray to outfeed conveyor
+            PlaceTrayOnConveyor;
+
+            ! 5. Pre-stage next empty tray and stop fine at safe staging position
+            PickEmptyTrayAndWait;
+
+            ! 6. Invert active work zone to match Robot A's next finished zone
+            UseFirstZone := NOT UseFirstZone;
+            UpdateActiveZone;
+
+            ! 7. Signal ready ONLY when new tray is gripped and robot is fine-stopped clear
+            SetDO doNewTrayReady, 1;
+        ENDWHILE
+    ENDPROC
+
+    !=========================================================================
+    ! ONE-TIME INITIALIZATION
+    !=========================================================================
+    PROC InitializeCell()
+        ! Ensure we start in a know state
+        SetMotionProfile FALSE;
+        
+        ! Clear all outbound handshake and conveyor triggers on startup
+        SetDO doNewTrayReady, 0;
+        SetDO doTrayOnConveyor, 0;
+
+        ! Sync workobjects and force deterministic start on Zone 1
+        InitTableWorkObjects;
+        UseFirstZone := TRUE;
+        UpdateActiveZone;
+
+        ! Ensure both grippers are safely opened and verified before any motion
+        OpenBothTools;
+
+        ! Move to safe home/staging position before starting cycle
+        GoSafeInBetween tTrayTool_2 \FineStop;
+    ENDPROC
+
+    !=========================================================================
+    ! UPDATE ACTIVE TABLE ZONE
+    ! Updates the active WorkObject using the pure GetZoneWobj function.
+    !=========================================================================
+    PROC UpdateActiveZone()
+        wobjActiveTableZone := GetZoneWobj(UseFirstZone);
+    ENDPROC
+
+    !=========================================================================
+    ! GET ZONE WORKOBJECT
+    ! Returns the corresponding WorkObject without motion or I/O side effects.
+    !=========================================================================
+    FUNC wobjdata GetZoneWobj(bool IsFirstZone)
+        IF IsFirstZone THEN
+            RETURN wobjTablePlace;
+        ELSE
+            RETURN wobjTablePlace_2;
+        ENDIF
+    ENDFUNC
+
+
+ENDMODULE
