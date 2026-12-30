@@ -40,7 +40,7 @@ Robotstudio/
 └── Docs/                   # Station I/O mapping, handshake logic, and notes
 ```
 
-> **Quick code preview:** Want to inspect the RAPID structure without opening RobotStudio? Jump straight to [`MainModule.mod`](./Robot%20B/MainModule.mod) and [`ModTrayHandling.mod`](./Robot%20B/ModTrayHandling.mod).
+> **Quick code preview:** Want to inspect the RAPID structure without opening RobotStudio? Jump straight to [`MainModule.mod`](./blob/master/Robot%20B/MainModule.modx) and [`ModTrayHandling.mod`](./Robot%20B/ModTrayHandling.mod).
 
 ---
 
